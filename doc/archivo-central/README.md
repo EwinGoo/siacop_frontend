@@ -15,8 +15,8 @@ Actualizado: 2026-10-26. Consulta, visor y gestión documental integrados con el
 - [Pantallas y arquitectura](PANTALLAS.md)
 - [Estado y contratos TypeScript](ESTADO_Y_API.md)
 - [Pruebas y limitaciones](PRUEBAS.md)
-- [Backend y decisiones compartidas](../../../siacop_backend/doc/archivo-central/README.md)
-- [Contrato API canónico](../../../siacop_backend/doc/archivo-central/API.md)
+- [Backend y decisiones compartidas](../../../siacop_backend/doc/modulos/archivo-central/ARCHITECTURE.md)
+- [Contrato API canónico](../../../siacop_backend/doc/modulos/archivo-central/api-archivo-central.md)
 
 Se autorizan consultas generales por grupos de sesión. Auditoría y operador tienen interfaces diferentes; no se crea un sistema de permisos específicos para este módulo. Las escrituras futuras permanecen bloqueadas por backend y UI. Históricos sin integración muestran estado explícito de indisponibilidad.
 

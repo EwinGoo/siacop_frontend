@@ -1,6 +1,6 @@
 # Estado, API y validación
 
-Contrato canónico: [API backend](../../../siacop_backend/doc/archivo-central/API.md). Los tipos de producción ya están en core/types.ts; las definiciones de abajo conservan el contrato de referencia.
+Contrato canónico: [API backend](../../../siacop_backend/doc/modulos/archivo-central/api-archivo-central.md). Los tipos de producción ya están en core/types.ts; las definiciones de abajo conservan el contrato de referencia.
 
 ```typescript
 type TipoDocumento = 'FOTOCOPIA' | 'FOTOCOPIA-LEGALIZADA' | 'ORIGINAL'
