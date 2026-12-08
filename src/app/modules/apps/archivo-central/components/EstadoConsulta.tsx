@@ -1,3 +1,4 @@
+import {KTIcon} from '../../../../../_metronic/helpers/components/KTIcon'
 import {ARCHIVO_LOGIN_URL} from '../../../../config/apiRoutes'
 import {ArchivoApiError} from '../core/requests'
 import {ListLoading} from '../../../components/loading/ListLoading'
@@ -19,5 +20,17 @@ export const ErrorConsulta = ({error, reintentar}: {error: unknown; reintentar?:
         </button>
       )
     )}
+  </div>
+)
+
+export const SinResultados = ({mensaje, children}: {mensaje: string; children?: string}) => (
+  <div className='text-center py-10' role='status'>
+    <span className='symbol symbol-50px mb-3' aria-hidden='true'>
+      <span className='symbol-label bg-light'>
+        <KTIcon iconName='folder' className='fs-2x text-gray-500' />
+      </span>
+    </span>
+    <p className='fw-semibold text-gray-800 mb-0'>{mensaje}</p>
+    {children && <p className='text-muted fs-7 mt-1 mb-0'>{children}</p>}
   </div>
 )

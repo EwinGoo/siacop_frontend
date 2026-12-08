@@ -40,7 +40,9 @@ export interface Documento {
   fecha_fin: string | null
   descripcion: string | null
   fecha_registro: string | null
-  archivo: {estado: 'sin_archivo' | 'historico_pendiente' | 'disponible' | 'no_disponible'}
+  archivo: {
+    estado: 'sin_archivo' | 'historico_pendiente' | 'disponible' | 'no_disponible' | 'no_verificado'
+  }
 }
 export interface Categoria {
   id: number
@@ -70,3 +72,8 @@ export interface BusquedaDocumentos {
   sort: 'nombre' | 'fecha_registro' | 'fecha_inicio' | 'fecha_fin'
   order: 'asc' | 'desc'
 }
+
+export type PersonaPorCi = Pick<
+  Administrativo,
+  'persona_id' | 'ci' | 'expedido' | 'nombre_completo' | 'tiene_expediente' | 'codigo_archivo'
+>

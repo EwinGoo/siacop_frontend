@@ -1,21 +1,34 @@
 import {useEffect, useRef, useState} from 'react'
-import {useLocation, useSearchParams} from 'react-router-dom'
+import {useLocation, useNavigate, useSearchParams} from 'react-router-dom'
 import {BusquedaAdministrativos, ModoArchivo} from '../core/types'
 import {useAdministrativos} from '../core/useArchivoCentral'
 import {KTCard} from '../../../../../_metronic/helpers/components/KTCard'
 import {KTCardBody} from '../../../../../_metronic/helpers/components/KTCardBody'
-import {KTIcon} from '../../../../../_metronic/helpers/components/KTIcon'
 import {PageTitle} from '../../../../../_metronic/layout/core/PageData'
 import {AdministrativoTabla} from './AdministrativoTabla'
 import {AdministrativoToolbar} from './AdministrativoToolbar'
-import {Cargando, ErrorConsulta} from './EstadoConsulta'
+import {Cargando, ErrorConsulta, SinResultados} from './EstadoConsulta'
 import {Paginacion} from './Paginacion'
+import {ExpedienteRegistro} from './ExpedienteRegistro'
 
 const breadcrumbs = [{title: 'Expedientes', path: '', isActive: true}]
 
-export const AdministrativoBuscador = ({modo}: {modo: ModoArchivo}) => {
+export const AdministrativoBuscador = ({
+  modo,
+  escriturasHabilitadas = false,
+}: {
+  modo: ModoArchivo
+  escriturasHabilitadas?: boolean
+}) => {
   const [params, setParams] = useSearchParams()
   const location = useLocation()
+  const navigate = useNavigate()
+  const [nuevo, setNuevo] = useState(false)
+  const gestionar = modo === 'gestion' && escriturasHabilitadas
+  const abrirExpediente = (id: number) => {
+    setNuevo(false)
+    navigate(String(id), {state: {volver: location.pathname + location.search}})
+  }
   const pagina = Number(params.get('page'))
   const sort = params.get('sort')
   const filtros: BusquedaAdministrativos = {
@@ -74,25 +87,11 @@ export const AdministrativoBuscador = ({modo}: {modo: ModoArchivo}) => {
   return (
     <>
       <PageTitle
-        description={
-          modo === 'auditoria'
-            ? 'Consulta de expedientes administrativos'
-            : 'Archivo documental administrativo'
-        }
+        description={modo === 'auditoria' ? 'Consulta de expedientes' : 'Archivo documental'}
         breadcrumbs={breadcrumbs}
       >
         {modo === 'auditoria' ? 'Auditoría Interna' : 'Archivo Central'}
       </PageTitle>
-      <div className='d-flex flex-wrap flex-stack gap-3 mb-5'>
-        <div>
-          <h2 className='fs-4 fw-bold text-gray-900 mb-1'>Expedientes administrativos</h2>
-          <p className='fs-7 text-muted mb-0'>
-            {modo === 'auditoria'
-              ? 'Localiza al funcionario y revisa su expediente digital.'
-              : 'Consulta el archivo documental del personal administrativo.'}
-          </p>
-        </div>
-      </div>
       <KTCard>
         <AdministrativoToolbar
           search={search}
@@ -111,7 +110,15 @@ export const AdministrativoBuscador = ({modo}: {modo: ModoArchivo}) => {
             setParams({})
           }}
           modo={modo}
+          nuevo={gestionar ? () => setNuevo(true) : undefined}
         />
+        {gestionar && nuevo && (
+          <ExpedienteRegistro
+            cerrar={() => setNuevo(false)}
+            registrado={abrirExpediente}
+            abrirExpediente={abrirExpediente}
+          />
+        )}
         <KTCardBody className='py-4'>
           {consulta.isFetching && !consulta.isLoading && (
             <p className='text-muted fs-7 mb-3' role='status'>
@@ -131,19 +138,9 @@ export const AdministrativoBuscador = ({modo}: {modo: ModoArchivo}) => {
             consulta.data && (
               <>
                 {consulta.data.data.length === 0 ? (
-                  <div className='text-center py-12' role='status'>
-                    <span className='symbol symbol-60px mb-4' aria-hidden='true'>
-                      <span className='symbol-label bg-light'>
-                        <KTIcon iconName='folder' className='fs-2x text-gray-500' />
-                      </span>
-                    </span>
-                    <p className='fw-semibold text-gray-800 mb-1'>
-                      No se encontraron administrativos con estos filtros.
-                    </p>
-                    <p className='text-muted fs-7 mb-0'>
-                      Prueba con otro CI, nombre o código de expediente.
-                    </p>
-                  </div>
+                  <SinResultados mensaje='No se encontraron personas con estos filtros.'>
+                    Prueba con otro CI, nombre o código de expediente.
+                  </SinResultados>
                 ) : (
                   <AdministrativoTabla
                     personas={consulta.data.data}
@@ -153,7 +150,6 @@ export const AdministrativoBuscador = ({modo}: {modo: ModoArchivo}) => {
                   />
                 )}
                 <Paginacion
-                  variante='metronic'
                   page={filtros.page}
                   limit={filtros.limit}
                   total={consulta.data.pagination.total}

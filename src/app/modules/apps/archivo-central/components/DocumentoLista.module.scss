@@ -1,5 +1,9 @@
-// El tema aporta tipografía, hover e indicadores; el foco se limita a esta tabla.
-.encabezadoOrdenable:focus-visible {
-  outline: 2px solid var(--bs-primary);
-  outline-offset: 2px;
+// Área de interacción y foco de los encabezados ordenables.
+.encabezadoOrdenable {
+  min-height: 44px;
+
+  &:focus-visible {
+    outline: 2px solid var(--bs-primary);
+    outline-offset: 2px;
+  }
 }

@@ -9,6 +9,8 @@ import {
   registrarExpediente,
   registrarDocumento,
   eliminarDocumento,
+  reemplazarDocumento,
+  buscarPersonasPorCi,
 } from '../core/requests'
 import {codigoArchivo, fechaDocumento} from '../core/presentation'
 
@@ -135,9 +137,12 @@ test('gestión usa token CSRF en cuerpo sin cambiar cabeceras CORS ni duplicar s
   const config = request.mock.calls[1][0]
   config.onUploadProgress({loaded: 50, total: 100})
   expect(progreso).toHaveBeenCalledWith(50)
-  await eliminarDocumento(100)
+  await eliminarDocumento(100, 'Motivo válido')
   expect(request).toHaveBeenLastCalledWith(
-    expect.objectContaining({method: 'DELETE', data: {csrf_test_name: 'token-ficticio'}})
+    expect.objectContaining({
+      method: 'DELETE',
+      data: {motivo: 'Motivo válido', csrf_test_name: 'token-ficticio'},
+    })
   )
 })
 
@@ -158,4 +163,25 @@ test('errores de gestión conservan validaciones por campo y no reintentan escri
     campos: {archivo: 'PDF inválido.'},
   })
   expect(request).toHaveBeenCalledTimes(1)
+})
+
+test('búsqueda de personas usa CI exacto y reemplazo envía archivo multipart con CSRF', async () => {
+  get.mockResolvedValueOnce({data: {status: 'success', data: []}})
+  await expect(buscarPersonasPorCi('0001-X')).resolves.toEqual([])
+  expect(get).toHaveBeenLastCalledWith(
+    expect.stringContaining('/personas/buscar-ci'),
+    expect.objectContaining({params: {ci: '0001-X'}, withCredentials: true})
+  )
+  get.mockResolvedValue({data: {status: 'success', data: {name: 'csrf', hash: 'token'}}})
+  const request = axios.request as jest.Mock
+  request.mockResolvedValue({data: {status: 'success', data: {id: 100, persona_id: 123}}})
+  const pdf = new File(['%PDF-1.4'], 'nuevo.pdf', {type: 'application/pdf'})
+  await reemplazarDocumento(100, pdf, jest.fn())
+  const config = request.mock.calls[0][0]
+  expect(config).toMatchObject({
+    url: expect.stringContaining('/documentos/100/reemplazar'),
+    method: 'POST',
+  })
+  expect(config.data.get('archivo')).toBe(pdf)
+  expect(config.data.get('csrf')).toBe('token')
 })

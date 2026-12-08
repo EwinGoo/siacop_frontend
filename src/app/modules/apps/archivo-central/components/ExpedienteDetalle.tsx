@@ -16,7 +16,7 @@ export const ExpedienteDetalle = ({modo, catalogos}: {modo: ModoArchivo; catalog
   if (!/^[0-9]+$/.test(personaId ?? '') || !Number.isSafeInteger(id) || id < 1 || id > 2147483647) {
     return (
       <div role='alert' className='alert alert-warning'>
-        Identificador de administrativo inválido. <Link to='..'>Volver al buscador</Link>
+        Identificador de persona inválido. <Link to='..'>Volver al buscador</Link>
       </div>
     )
   }
@@ -25,7 +25,6 @@ export const ExpedienteDetalle = ({modo, catalogos}: {modo: ModoArchivo; catalog
 
 const Detalle = ({id, modo, catalogos}: {id: number; modo: ModoArchivo; catalogos: Catalogos}) => {
   const [registro, setRegistro] = useState(false)
-  const [exito, setExito] = useState('')
   const persona = useAdministrativo(id)
   const expediente = useExpediente(id, persona.data?.tiene_expediente === true)
   const location = useLocation()
@@ -63,19 +62,11 @@ const Detalle = ({id, modo, catalogos}: {id: number; modo: ModoArchivo; catalogo
       <PageTitle breadcrumbs={breadcrumbs} description='Consulta del expediente digital'>
         Expediente
       </PageTitle>
-      {exito && (
-        <div className='alert alert-success' role='status'>
-          {exito}
-        </div>
-      )}
-      {registro && (
+      {registro && modo === 'gestion' && catalogos.acceso.escrituras_habilitadas && (
         <ExpedienteRegistro
           persona={persona.data}
           cerrar={() => setRegistro(false)}
-          registrado={() => {
-            setRegistro(false)
-            setExito('Expediente registrado correctamente.')
-          }}
+          registrado={() => setRegistro(false)}
         />
       )}
       <ExpedienteEncabezado
@@ -86,10 +77,7 @@ const Detalle = ({id, modo, catalogos}: {id: number; modo: ModoArchivo; catalogo
         <KTCard>
           <KTCardBody>
             <h3>Sin expediente registrado</h3>
-            <p>
-              El administrativo está registrado, pero todavía no tiene expediente en Archivo
-              Central.
-            </p>
+            <p>La persona todavía no tiene expediente en Archivo Central.</p>
             {modo === 'gestion' && (
               <button
                 className='btn btn-sm btn-light-primary'
@@ -111,11 +99,7 @@ const Detalle = ({id, modo, catalogos}: {id: number; modo: ModoArchivo; catalogo
           }}
         />
       ) : (
-        <KTCard>
-          <KTCardBody>
-            <DocumentoLista personaId={id} catalogos={catalogos} modo={modo} />
-          </KTCardBody>
-        </KTCard>
+        <DocumentoLista personaId={id} catalogos={catalogos} modo={modo} />
       )}
     </>
   )

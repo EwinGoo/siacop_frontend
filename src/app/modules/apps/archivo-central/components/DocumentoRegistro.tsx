@@ -7,7 +7,8 @@ import {SelectorBuscable} from '../../../components/SelectorBuscable'
 import {Catalogos} from '../core/types'
 import {ArchivoApiError, registrarDocumento} from '../core/requests'
 
-const MAX_PDF = 20 * 1024 * 1024
+import {CampoPdf, esquemaPdf} from './CampoPdf'
+
 export const esquemaDocumento = Yup.object({
   categoria_id: Yup.number().required('Selecciona una categoría.'),
   documento_id: Yup.number().required('Selecciona un documento.'),
@@ -23,18 +24,7 @@ export const esquemaDocumento = Yup.object({
     }
   ),
   descripcion: Yup.string().max(255, 'La descripción admite hasta 255 caracteres.'),
-  archivo: Yup.mixed<File>()
-    .required('Selecciona un PDF.')
-    .test(
-      'pdf',
-      'Selecciona un PDF válido de hasta 20 MB.',
-      (file) =>
-        !file ||
-        (file.size > 0 &&
-          file.size <= MAX_PDF &&
-          /\.pdf$/i.test(file.name) &&
-          (!file.type || file.type === 'application/pdf'))
-    ),
+  archivo: esquemaPdf,
 })
 
 export const DocumentoRegistro = ({
@@ -124,7 +114,7 @@ export const DocumentoRegistro = ({
               {error}
             </div>
           )}
-          <fieldset disabled={busy}>
+          <fieldset disabled={busy} aria-busy={busy}>
             <legend className='visually-hidden'>Datos del documento</legend>
             <div className='row g-5'>
               <div className='col-12 col-md-6'>
@@ -175,7 +165,7 @@ export const DocumentoRegistro = ({
                 </label>
                 <select
                   id='registro-tipo'
-                  className='form-select'
+                  className='form-select form-select-solid'
                   {...formik.getFieldProps('tipo')}
                   {...atributos('tipo')}
                 >
@@ -194,7 +184,7 @@ export const DocumentoRegistro = ({
                   <input
                     type='date'
                     id={`registro-${campo}`}
-                    className='form-control'
+                    className='form-control form-control-solid'
                     min='1000-01-01'
                     max='9999-12-31'
                     {...formik.getFieldProps(campo)}
@@ -209,7 +199,7 @@ export const DocumentoRegistro = ({
                 </label>
                 <textarea
                   id='registro-descripcion'
-                  className='form-control'
+                  className='form-control form-control-solid'
                   rows={3}
                   maxLength={255}
                   {...formik.getFieldProps('descripcion')}
@@ -218,30 +208,14 @@ export const DocumentoRegistro = ({
                 {feedback('descripcion')}
               </div>
               <div className='col-12'>
-                <label htmlFor='registro-archivo' className='form-label required'>
-                  Archivo PDF
-                </label>
-                <input
+                <CampoPdf
                   id='registro-archivo'
-                  name='archivo'
-                  type='file'
-                  accept='.pdf,application/pdf'
-                  className='form-control'
-                  {...atributos('archivo')}
-                  onChange={(event) => {
-                    void formik.setFieldValue('archivo', event.currentTarget.files?.[0] ?? null)
+                  archivo={formik.values.archivo}
+                  error={mensaje('archivo')}
+                  cambiar={(archivo) => {
+                    void formik.setFieldValue('archivo', archivo)
                   }}
                 />
-                <div className='form-text'>
-                  PDF de hasta 20 MB. Puedes seleccionar otro archivo antes de guardar.
-                </div>
-                {formik.values.archivo && (
-                  <p className='text-gray-700 mt-2 text-break'>
-                    {formik.values.archivo.name} —{' '}
-                    {(formik.values.archivo.size / (1024 * 1024)).toFixed(2)} MB
-                  </p>
-                )}
-                {feedback('archivo')}
               </div>
             </div>
           </fieldset>

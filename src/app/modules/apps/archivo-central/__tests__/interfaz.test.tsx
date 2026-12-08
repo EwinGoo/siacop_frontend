@@ -1,8 +1,10 @@
 import userEvent from '@testing-library/user-event'
+import axios from 'axios'
 /// <reference types="jest" />
 import {act, fireEvent, render, screen, waitFor, within} from '@testing-library/react'
 import {MemoryRouter, Route, Routes} from 'react-router-dom'
 import ArchivoCentralPage from '../ArchivoCentralPage'
+import {MenuComponent} from '../../../../../_metronic/assets/ts/components/MenuComponent'
 import {GroupRoute} from '../components/GroupRoute'
 import {Administrativo, Catalogos, Documento, ModoArchivo} from '../core/types'
 import {ArchivoApiError} from '../core/requests'
@@ -44,6 +46,7 @@ const catalogos: Catalogos = {
 }
 let mockCatalogos = catalogos
 let mockPersona = persona
+let mockDocumento = documento
 let mockError: unknown = null
 let mockEmpty = false
 let mockLoading = false
@@ -66,7 +69,7 @@ jest.mock('../core/useArchivoCentral', () => ({
   useAdministrativos: (filtros: object) => {
     mockAdministrativos(filtros)
     return {
-      data: {data: mockEmpty ? [] : [persona], pagination: {total: 21}},
+      data: {data: mockEmpty ? [] : [persona], pagination: {total: 121}},
       isLoading: mockLoading,
       isFetching: false,
       isError: !!mockError,
@@ -86,8 +89,8 @@ jest.mock('../core/useArchivoCentral', () => ({
     mockDocumentos(filtros)
     return {
       data: {
-        data: mockDocumentosVacios ? [] : [documento],
-        pagination: {total: mockDocumentosVacios ? 0 : 21},
+        data: mockDocumentosVacios ? [] : [mockDocumento],
+        pagination: {total: mockDocumentosVacios ? 0 : 121},
       },
       isLoading: false,
       isError: false,
@@ -102,15 +105,26 @@ jest.mock('axios', () => ({
     },
     interceptors: {response: {use: jest.fn()}},
     get: jest.fn(),
+    request: jest.fn(),
     isAxiosError: () => false,
     isCancel: () => false,
   },
 }))
 
+beforeAll(() => MenuComponent.initGlobalHandlers())
+
+async function abrirAcciones() {
+  const disparador = screen.getByRole('button', {name: 'Acciones de Documento ficticio'})
+  fireEvent.click(disparador)
+  await waitFor(() => expect(disparador).toHaveAttribute('aria-expanded', 'true'))
+  return disparador
+}
+
 beforeEach(() => {
   mockUser = {id: 900001, groups: ['auditoria']}
   mockCatalogos = catalogos
   mockPersona = persona
+  mockDocumento = documento
   mockError = null
   mockEmpty = false
   mockLoading = false
@@ -153,15 +167,67 @@ test('Auditoría lista administrativos sin acciones de gestión', () => {
   expect(screen.getByRole('heading', {name: 'Auditoría Interna'})).toBeInTheDocument()
   expect(screen.getByText('Persona Ficticia')).toBeInTheDocument()
   expect(screen.getByText('000042')).toBeInTheDocument()
-  expect(screen.queryByRole('button', {name: 'Registrar expediente'})).not.toBeInTheDocument()
+  expect(screen.queryByRole('button', {name: 'Nuevo expediente'})).not.toBeInTheDocument()
 })
 test.each(['operador_archivo', 'administrador'])('Gestión bloqueada para %s', (grupo) => {
   mockUser.groups = [grupo]
   mockCatalogos = {...catalogos, acceso: {...catalogos.acceso, puede_gestionar: true}}
   abrir('gestion', '/apps/archivo-central')
   expect(screen.getByRole('heading', {name: 'Archivo Central'})).toBeInTheDocument()
-  expect(screen.getByRole('button', {name: 'Registrar expediente'})).toBeDisabled()
+  expect(screen.getByRole('button', {name: 'Nuevo expediente'})).toBeDisabled()
 })
+test.each(['operador_archivo', 'administrador'])(
+  'Nuevo expediente busca el CI y navega al expediente encontrado (%s)',
+  async (grupo) => {
+    mockUser.groups = [grupo]
+    mockCatalogos = {
+      ...catalogos,
+      acceso: {...catalogos.acceso, puede_gestionar: true, escrituras_habilitadas: true},
+    }
+    ;(axios.get as jest.Mock).mockResolvedValueOnce({data: {status: 'success', data: [persona]}})
+    abrir('gestion', '/apps/archivo-central')
+    const nuevo = screen.getByRole('button', {name: 'Nuevo expediente'})
+    expect(nuevo).toBeEnabled()
+    fireEvent.click(nuevo)
+    fireEvent.change(screen.getByLabelText('Número de CI'), {target: {value: persona.ci}})
+    fireEvent.click(screen.getByRole('button', {name: 'Buscar'}))
+    fireEvent.click(await screen.findByRole('button', {name: 'Abrir expediente'}))
+    expect(await screen.findByRole('heading', {name: 'Persona Ficticia'})).toBeInTheDocument()
+  }
+)
+
+test('Nuevo expediente crea desde la búsqueda y abre el detalle con gestión documental', async () => {
+  mockUser.groups = ['operador_archivo']
+  mockCatalogos = {
+    ...catalogos,
+    acceso: {...catalogos.acceso, puede_gestionar: true, escrituras_habilitadas: true},
+  }
+  mockPersona = {...persona, tiene_expediente: false, codigo_archivo: null}
+  ;(axios.get as jest.Mock)
+    .mockResolvedValueOnce({data: {status: 'success', data: [mockPersona]}})
+    .mockResolvedValueOnce({
+      data: {status: 'success', data: {name: 'csrf', hash: 'token-de-prueba'}},
+    })
+  ;(axios.request as jest.Mock).mockImplementationOnce(async () => {
+    mockPersona = persona
+    return {data: {status: 'success', data: {persona_id: persona.persona_id}}}
+  })
+  abrir('gestion', '/apps/archivo-central')
+  fireEvent.click(screen.getByRole('button', {name: 'Nuevo expediente'}))
+  fireEvent.change(screen.getByLabelText('Número de CI'), {target: {value: persona.ci}})
+  fireEvent.click(screen.getByRole('button', {name: 'Buscar'}))
+  fireEvent.click(await screen.findByRole('button', {name: 'Confirmar registro'}))
+  expect(await screen.findByRole('heading', {name: 'Persona Ficticia'})).toBeInTheDocument()
+  expect(axios.request).toHaveBeenCalledWith(
+    expect.objectContaining({
+      url: expect.stringMatching(/\/expedientes$/),
+      method: 'POST',
+      data: {persona_id: persona.persona_id, csrf: 'token-de-prueba'},
+    })
+  )
+  expect(screen.getByRole('button', {name: 'Registrar documento'})).toBeEnabled()
+})
+
 test('Auditoría no entra por URL directa a gestión', () => {
   abrir('gestion', '/apps/archivo-central/900002')
   expect(screen.getByText('Acceso denegado')).toBeInTheDocument()
@@ -297,9 +363,9 @@ test('Expediente sin resultados informa vacío y permite cambiar categoría', ()
 
 test('Visor conserva nulos, informa histórico pendiente y restaura foco', async () => {
   abrir('auditoria', '/apps/auditoria/900002')
-  const abrirDetalle = screen.getByRole('button', {name: 'Ver detalle de Documento ficticio'})
-  abrirDetalle.focus()
-  fireEvent.click(abrirDetalle)
+  const disparador = await abrirAcciones()
+  expect(screen.queryByRole('button', {name: 'Eliminar documento'})).not.toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button', {name: 'Ver detalle'}))
   const dialog = await screen.findByRole('dialog')
   expect(within(dialog).getByText(/permanece en SIACOP2/)).toBeInTheDocument()
   expect(within(dialog).getByText('02/01/2000')).toBeInTheDocument()
@@ -308,8 +374,27 @@ test('Visor conserva nulos, informa histórico pendiente y restaura foco', async
   expect(within(dialog).queryByRole('button', {name: 'Eliminar documento'})).not.toBeInTheDocument()
   fireEvent.click(within(dialog).getByRole('button', {name: /^Cerrar$/}))
   await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
-  expect(abrirDetalle).toHaveFocus()
+  expect(disparador).toHaveFocus()
 })
+test('conserva la fila del PDF sin verificar y permite reintentar desde el visor', async () => {
+  mockDocumento = {...documento, archivo: {estado: 'no_verificado'}}
+  ;(axios.get as jest.Mock).mockRejectedValueOnce(
+    new Error('Almacenamiento temporalmente inaccesible')
+  )
+  abrir('auditoria', '/apps/auditoria/900002')
+  expect(screen.getByText('Disponibilidad del PDF no verificada')).toBeInTheDocument()
+  await abrirAcciones()
+  fireEvent.click(screen.getByRole('button', {name: 'Ver detalle'}))
+  const dialogo = await screen.findByRole('dialog')
+  expect(within(dialogo).getByRole('button', {name: 'Descargar PDF'})).toBeEnabled()
+  fireEvent.click(within(dialogo).getByRole('button', {name: 'Visualizar PDF'}))
+  expect(await within(dialogo).findByText(/No se pudo obtener el PDF/)).toBeInTheDocument()
+  expect(axios.get).toHaveBeenCalledWith(
+    expect.stringContaining('/documentos/900003/preview'),
+    expect.objectContaining({responseType: 'blob'})
+  )
+})
+
 test('Administrativo sin expediente permanece consultable', () => {
   mockPersona = {...persona, tiene_expediente: false, codigo_archivo: null}
   abrir('auditoria', '/apps/auditoria/900002')
@@ -320,7 +405,7 @@ test('Error no se confunde con resultado vacío y permite reintentar', () => {
   mockError = new Error('No se pudo consultar')
   abrir()
   expect(screen.getByRole('alert')).toHaveTextContent('No se pudo consultar')
-  expect(screen.queryByText(/No se encontraron administrativos/)).not.toBeInTheDocument()
+  expect(screen.queryByText(/No se encontraron personas/)).not.toBeInTheDocument()
   fireEvent.click(screen.getByRole('button', {name: 'Reintentar'}))
   expect(mockRefetch).toHaveBeenCalledTimes(1)
 })
@@ -335,7 +420,7 @@ test('Sesión expirada ofrece iniciar sesión', () => {
 test('Estado vacío comprensible', () => {
   mockEmpty = true
   abrir()
-  expect(screen.getByText(/No se encontraron administrativos/)).toBeInTheDocument()
+  expect(screen.getByText(/No se encontraron personas/)).toBeInTheDocument()
 })
 test('Estado de carga accesible', () => {
   mockLoading = true
@@ -344,7 +429,7 @@ test('Estado de carga accesible', () => {
 })
 test('ID inválido no solicita detalles', () => {
   abrir('auditoria', '/apps/auditoria/no-valido')
-  expect(screen.getByRole('alert')).toHaveTextContent('Identificador de administrativo inválido')
+  expect(screen.getByRole('alert')).toHaveTextContent('Identificador de persona inválido')
   expect(mockDocumentos).not.toHaveBeenCalled()
 })
 
@@ -357,15 +442,38 @@ test('Entrar al expediente conserva identidad y no restaura botones retirados', 
   expect(screen.queryByRole('link', {name: /Volver al buscador/})).not.toBeInTheDocument()
 })
 
-test('Operador no puede editar, reemplazar ni eliminar desde el detalle', async () => {
+test.each(['administrador', 'operador_archivo'])(
+  'el menú permite eliminar para %s y el visor mantiene el reemplazo',
+  async (grupo) => {
+    mockUser.groups = [grupo]
+    mockCatalogos = {
+      ...catalogos,
+      acceso: {...catalogos.acceso, puede_gestionar: true, escrituras_habilitadas: true},
+    }
+    abrir('gestion', '/apps/archivo-central/900002')
+    const disparador = await abrirAcciones()
+    expect(screen.getByRole('button', {name: 'Eliminar documento'})).toBeEnabled()
+    fireEvent.click(screen.getByRole('button', {name: 'Ver detalle'}))
+    await waitFor(() => expect(disparador).toHaveAttribute('aria-expanded', 'false'))
+    const dialogo = await screen.findByRole('dialog')
+    expect(
+      within(dialogo).queryByRole('button', {name: 'Eliminar documento'})
+    ).not.toBeInTheDocument()
+    expect(within(dialogo).getByRole('button', {name: 'Reemplazar PDF'})).toBeEnabled()
+  }
+)
+
+test('Operador con escrituras deshabilitadas no ve acciones de mutación', async () => {
   mockUser.groups = ['operador_archivo']
   mockCatalogos = {...catalogos, acceso: {...catalogos.acceso, puede_gestionar: true}}
   abrir('gestion', '/apps/archivo-central/900002')
   expect(screen.getByRole('button', {name: 'Registrar documento'})).toBeDisabled()
-  fireEvent.click(screen.getByRole('button', {name: 'Ver detalle de Documento ficticio'}))
+  await abrirAcciones()
+  expect(screen.queryByRole('button', {name: 'Eliminar documento'})).not.toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button', {name: 'Ver detalle'}))
   const dialog = await screen.findByRole('dialog')
   for (const name of ['Editar documento', 'Reemplazar PDF', 'Eliminar documento']) {
-    expect(within(dialog).getByRole('button', {name})).toBeDisabled()
+    expect(within(dialog).queryByRole('button', {name})).not.toBeInTheDocument()
   }
 })
 
@@ -387,7 +495,8 @@ test('Cerrar visor conserva categoría, orden y página documental', async () =>
   seleccionarCategoria()
   fireEvent.click(screen.getByRole('button', {name: /Ordenar por documento/}))
   fireEvent.click(screen.getByRole('button', {name: 'Siguiente'}))
-  fireEvent.click(screen.getByRole('button', {name: 'Ver detalle de Documento ficticio'}))
+  await abrirAcciones()
+  fireEvent.click(screen.getByRole('button', {name: 'Ver detalle'}))
   const dialog = await screen.findByRole('dialog')
   fireEvent.click(within(dialog).getByRole('button', {name: /^Cerrar$/}))
   await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
@@ -414,4 +523,43 @@ test('Encabezados usan indicadores nativos Metronic sin apariencia de botón', (
   expect(nombre).toHaveClass('table-sort-desc')
   fireEvent.click(nombre)
   expect(nombre).toHaveClass('table-sort-asc')
+})
+
+test('la tabla alinea los seis encabezados con las celdas de cada documento', () => {
+  abrir('auditoria', '/apps/auditoria/900002')
+  const [encabezado, fila] = screen.getAllByRole('row')
+  expect(
+    within(encabezado)
+      .getAllByRole('columnheader')
+      .map((celda) => celda.textContent)
+  ).toEqual([
+    'Acciones',
+    'Documento',
+    'Tipo',
+    'Fecha de registro',
+    'Fecha de inicio',
+    'Fecha de fin',
+  ])
+  const celdas = within(fila).getAllByRole('cell')
+  expect(celdas).toHaveLength(6)
+  expect(
+    within(celdas[0]).getByRole('button', {name: 'Acciones de Documento ficticio'})
+  ).toBeInTheDocument()
+  expect(celdas[1]).toHaveTextContent('Documento ficticio')
+  expect(celdas[2]).toHaveTextContent('Sin dato')
+})
+
+test('el menú se abre con el teclado y Escape devuelve el foco', async () => {
+  abrir('auditoria', '/apps/auditoria/900002')
+  const disparador = screen.getByRole('button', {name: 'Acciones de Documento ficticio'})
+  const usuario = userEvent.setup()
+  disparador.focus()
+  await usuario.keyboard('{Enter}')
+  const detalle = await screen.findByRole('button', {name: 'Ver detalle'})
+  await usuario.tab()
+  expect(detalle).toHaveFocus()
+  await usuario.keyboard('{Escape}')
+  await waitFor(() => expect(disparador).toHaveAttribute('aria-expanded', 'false'))
+  expect(disparador).toHaveFocus()
+  expect(screen.queryByRole('button', {name: 'Ver detalle'})).not.toBeInTheDocument()
 })

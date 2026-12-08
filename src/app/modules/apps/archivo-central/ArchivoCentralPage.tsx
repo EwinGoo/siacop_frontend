@@ -30,7 +30,15 @@ const Contenido = ({modo}: {modo: ModoArchivo}) => {
   return (
     <section aria-label={modo === 'auditoria' ? 'Auditoría Interna' : 'Archivo Central'}>
       <Routes>
-        <Route index element={<AdministrativoBuscador modo={modo} />} />
+        <Route
+          index
+          element={
+            <AdministrativoBuscador
+              modo={modo}
+              escriturasHabilitadas={catalogos.data.acceso.escrituras_habilitadas}
+            />
+          }
+        />
         <Route
           path=':personaId'
           element={<ExpedienteDetalle modo={modo} catalogos={catalogos.data} />}

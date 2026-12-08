@@ -10,6 +10,7 @@ import {
   Documento,
   Expediente,
   Pagina,
+  PersonaPorCi,
 } from './types'
 
 export class ArchivoApiError extends Error {
@@ -57,6 +58,8 @@ export const getAdministrativos = (filtros: BusquedaAdministrativos, signal?: Ab
   consultar<Pagina<Administrativo>>('/administrativos', filtros, signal)
 export const getAdministrativo = (id: number, signal?: AbortSignal) =>
   consultar<Administrativo>(`/administrativos/${id}`, undefined, signal)
+export const buscarPersonasPorCi = (ci: string, signal?: AbortSignal) =>
+  consultar<PersonaPorCi[]>('/personas/buscar-ci', {ci}, signal)
 export const getExpediente = (id: number, signal?: AbortSignal) =>
   consultar<Expediente>(`/expedientes/${id}`, undefined, signal)
 export const getDocumentos = (id: number, filtros: BusquedaDocumentos, signal?: AbortSignal) =>
@@ -159,5 +162,20 @@ export const registrarDocumento = (
     false,
     progreso
   )
-export const eliminarDocumento = (id: number) =>
-  gestionar<{id: number; persona_id: number}>(`/documentos/${id}`, {}, true)
+export const eliminarDocumento = (id: number, motivo: string) =>
+  gestionar<{id: number; persona_id: number}>(`/documentos/${id}`, {motivo}, true)
+
+export const reemplazarDocumento = (
+  id: number,
+  archivo: File,
+  progreso: (valor: number) => void
+) => {
+  const datos = new FormData()
+  datos.set('archivo', archivo)
+  return gestionar<{id: number; persona_id: number}>(
+    `/documentos/${id}/reemplazar`,
+    datos,
+    false,
+    progreso
+  )
+}

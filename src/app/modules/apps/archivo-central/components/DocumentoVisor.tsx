@@ -1,26 +1,34 @@
 import {useEffect, useRef, useState} from 'react'
-import Swal from 'sweetalert2'
-import {eliminarDocumento, getPdfDocumento} from '../core/requests'
+import {toast} from 'react-toastify'
+import {KTIcon} from '../../../../../_metronic/helpers/components/KTIcon'
+import {getPdfDocumento, reemplazarDocumento} from '../core/requests'
 import {ErrorConsulta} from './EstadoConsulta'
 import {Modal} from 'react-bootstrap'
 import {Documento, ModoArchivo} from '../core/types'
 import {fechaDocumento} from '../core/presentation'
+import {CampoPdf, esquemaPdf} from './CampoPdf'
 
 export const DocumentoVisor = ({
   documento,
   cerrar,
   modo,
   escriturasHabilitadas = false,
-  eliminado,
+  reemplazado,
 }: {
   documento: Documento | null
   cerrar: () => void
   modo: ModoArchivo
   escriturasHabilitadas?: boolean
-  eliminado?: () => void
+  reemplazado?: () => void
 }) => {
-  const contenedor = useRef<HTMLDivElement | null>(null)
-  const [eliminando, setEliminando] = useState(false)
+  const [reemplazo, setReemplazo] = useState(false)
+  const [archivo, setArchivo] = useState<File | null>(null)
+  const [errorArchivo, setErrorArchivo] = useState('')
+  const [subiendo, setSubiendo] = useState(false)
+  const [progreso, setProgreso] = useState<number | null>(null)
+  const [pdfVerificado, setPdfVerificado] = useState(false)
+  const gestionHabilitada = modo === 'gestion' && escriturasHabilitadas
+  const bloqueo = useRef(false)
   const [url, setUrl] = useState<string | null>(null)
   const [error, setError] = useState<unknown>(null)
   const [cargando, setCargando] = useState(false)
@@ -30,14 +38,20 @@ export const DocumentoVisor = ({
     setUrl(null)
     setError(null)
     setCargando(false)
+    setReemplazo(false)
+    setArchivo(null)
+    setErrorArchivo('')
+    setPdfVerificado(false)
     return () => {
       solicitud.current?.abort()
       if (recurso.current) URL.revokeObjectURL(recurso.current)
       recurso.current = null
     }
   }, [documento?.id])
+  const disponible = pdfVerificado || documento?.archivo.estado === 'disponible'
+  const puedeSolicitarPdf = disponible || documento?.archivo.estado === 'no_verificado'
   const obtener = async (accion: 'preview' | 'download') => {
-    if (!documento || documento.archivo.estado !== 'disponible') return
+    if (!documento || !puedeSolicitarPdf || bloqueo.current) return
     solicitud.current?.abort()
     const controller = new AbortController()
     solicitud.current = controller
@@ -46,6 +60,7 @@ export const DocumentoVisor = ({
     try {
       const blob = await getPdfDocumento(documento.id, accion, controller.signal)
       if (controller.signal.aborted) return
+      setPdfVerificado(true)
       const nueva = URL.createObjectURL(blob)
       if (accion === 'preview') {
         if (recurso.current) URL.revokeObjectURL(recurso.current)
@@ -66,61 +81,53 @@ export const DocumentoVisor = ({
       if (!controller.signal.aborted) setCargando(false)
     }
   }
-  const eliminar = async () => {
-    if (!documento || eliminando || !escriturasHabilitadas) return
-    setEliminando(true)
+  const reemplazar = async () => {
+    if (!documento || bloqueo.current || !gestionHabilitada) return
+    if (!archivo || !esquemaPdf.isValidSync(archivo)) {
+      setErrorArchivo('Selecciona un PDF válido de hasta 20 MiB.')
+      return
+    }
+    bloqueo.current = true
+    setErrorArchivo('')
+    setProgreso(null)
+    setSubiendo(true)
     try {
-      const resultado = await Swal.fire({
-        title: 'Eliminar documento',
-        text: `Se eliminará «${
-          documento.nombre ?? 'Documento sin nombre'
-        }» del expediente y su PDF local, si existe. Esta acción es permanente.`,
-        icon: 'warning',
-        target: contenedor.current ?? document.body,
-        showCancelButton: true,
-        confirmButtonText: 'Sí, eliminar documento',
-        cancelButtonText: 'Cancelar',
-        buttonsStyling: false,
-        customClass: {confirmButton: 'btn btn-danger', cancelButton: 'btn btn-light ms-3'},
-        showLoaderOnConfirm: true,
-        allowOutsideClick: () => !Swal.isLoading(),
-        allowEscapeKey: () => !Swal.isLoading(),
-        preConfirm: async () => {
-          try {
-            await eliminarDocumento(documento.id)
-            return true
-          } catch (fallo) {
-            Swal.showValidationMessage(
-              fallo instanceof Error ? fallo.message : 'No se pudo eliminar el documento.'
-            )
-            return false
-          }
-        },
-      })
-      if (resultado.isConfirmed) eliminado?.()
+      await reemplazarDocumento(documento.id, archivo, setProgreso)
+      solicitud.current?.abort()
+      if (recurso.current) URL.revokeObjectURL(recurso.current)
+      recurso.current = null
+      setUrl(null)
+      setError(null)
+      setPdfVerificado(true)
+      setReemplazo(false)
+      setArchivo(null)
+      toast.success('PDF reemplazado correctamente.')
+      reemplazado?.()
+    } catch (fallo) {
+      setErrorArchivo(fallo instanceof Error ? fallo.message : 'No se pudo reemplazar el PDF.')
     } finally {
-      setEliminando(false)
+      bloqueo.current = false
+      setSubiendo(false)
     }
   }
-  const disponible = documento?.archivo.estado === 'disponible'
   return (
     <Modal
       show={documento !== null}
       onHide={() => {
-        if (!eliminando) cerrar()
+        if (!subiendo) cerrar()
       }}
-      keyboard={!eliminando}
-      backdrop={eliminando ? 'static' : true}
+      keyboard={!subiendo}
+      backdrop={subiendo ? 'static' : true}
       size='lg'
       centered
       aria-labelledby='archivo-documento-titulo'
     >
-      <Modal.Header closeButton={!eliminando} closeLabel='Cerrar detalle'>
+      <Modal.Header closeButton={!subiendo} closeLabel='Cerrar detalle'>
         <Modal.Title id='archivo-documento-titulo'>
           {documento?.nombre ?? 'Detalle del documento'}
         </Modal.Title>
       </Modal.Header>
-      <Modal.Body ref={contenedor}>
+      <Modal.Body>
         {documento && (
           <>
             <dl className='row mb-5'>
@@ -143,11 +150,21 @@ export const DocumentoVisor = ({
                   ? 'Este PDF histórico permanece en SIACOP2. Su visualización y descarga desde SIACOP V3 todavía no están disponibles.'
                   : documento.archivo.estado === 'sin_archivo'
                   ? 'Este documento no tiene un archivo digital registrado.'
+                  : documento.archivo.estado === 'no_verificado'
+                  ? 'Disponibilidad del PDF no verificada. Puedes intentar visualizarlo o descargarlo.'
                   : 'La visualización y descarga del PDF no están disponibles en este momento.'}
               </div>
             )}
             {error !== null && <ErrorConsulta error={error} />}
-            {cargando && <p role='status'>Cargando PDF…</p>}
+            {cargando && (
+              <p className='d-flex align-items-center gap-2 text-muted' role='status'>
+                <span
+                  className='spinner-border spinner-border-sm text-primary'
+                  aria-hidden='true'
+                />
+                Cargando PDF…
+              </p>
+            )}
             {url && (
               <iframe
                 title='Vista previa del documento PDF'
@@ -156,34 +173,69 @@ export const DocumentoVisor = ({
                 style={{height: '60vh'}}
               />
             )}
-            {modo === 'gestion' &&
-              escriturasHabilitadas &&
-              !['disponible', 'sin_archivo'].includes(documento.archivo.estado) && (
+            {gestionHabilitada && reemplazo && (
+              <form
+                onSubmit={(event) => {
+                  event.preventDefault()
+                  void reemplazar()
+                }}
+              >
+                <h3 className='fs-5 fw-semibold'>Reemplazar PDF</h3>
                 <p className='text-muted'>
-                  La eliminación estará disponible cuando se verifique el archivo en SIACOP V3.
+                  Solo se reemplazará el archivo PDF. Los demás datos del documento se conservarán.
                 </p>
-              )}
-            {modo === 'gestion' && (
+                <fieldset disabled={subiendo} aria-busy={subiendo}>
+                  <CampoPdf
+                    id='reemplazo-archivo'
+                    archivo={archivo}
+                    error={errorArchivo}
+                    cambiar={(nuevo) => {
+                      setArchivo(nuevo)
+                      setErrorArchivo('')
+                    }}
+                  />
+                </fieldset>
+                {subiendo && (
+                  <p className='d-flex align-items-center gap-2 text-muted mt-3' role='status'>
+                    <span
+                      className='spinner-border spinner-border-sm text-primary'
+                      aria-hidden='true'
+                    />
+                    {progreso === null
+                      ? 'Preparando envío…'
+                      : progreso < 100
+                      ? `Subiendo PDF: ${progreso}%`
+                      : 'Confirmando reemplazo…'}
+                  </p>
+                )}
+                <div className='d-flex gap-3 mt-4'>
+                  <button
+                    type='button'
+                    className='btn btn-light'
+                    disabled={subiendo}
+                    onClick={() => {
+                      setReemplazo(false)
+                      setArchivo(null)
+                      setErrorArchivo('')
+                    }}
+                  >
+                    Cancelar reemplazo
+                  </button>
+                  <button type='submit' className='btn btn-primary' disabled={subiendo}>
+                    Confirmar reemplazo
+                  </button>
+                </div>
+              </form>
+            )}
+            {gestionHabilitada && !reemplazo && (
               <div className='d-flex flex-wrap gap-3'>
-                <button className='btn btn-light' disabled>
-                  Editar documento
-                </button>
-                <button className='btn btn-light' disabled>
-                  Reemplazar PDF
-                </button>
                 <button
-                  className='btn btn-light-danger'
-                  disabled={
-                    !escriturasHabilitadas ||
-                    eliminando ||
-                    cargando ||
-                    !['disponible', 'sin_archivo'].includes(documento.archivo.estado)
-                  }
-                  onClick={() => {
-                    void eliminar()
-                  }}
+                  className='btn btn-light'
+                  disabled={subiendo || cargando}
+                  onClick={() => setReemplazo(true)}
                 >
-                  Eliminar documento
+                  <KTIcon iconName='file-up' className='fs-2' />
+                  Reemplazar PDF
                 </button>
               </div>
             )}
@@ -193,23 +245,25 @@ export const DocumentoVisor = ({
       <Modal.Footer>
         <button
           className='btn btn-light'
-          disabled={!disponible || cargando || eliminando}
+          disabled={!puedeSolicitarPdf || cargando || subiendo || reemplazo}
           onClick={() => {
             void obtener('preview')
           }}
         >
+          <KTIcon iconName='eye' className='fs-2' />
           Visualizar PDF
         </button>
         <button
           className='btn btn-light-primary'
-          disabled={!disponible || cargando || eliminando}
+          disabled={!puedeSolicitarPdf || cargando || subiendo || reemplazo}
           onClick={() => {
             void obtener('download')
           }}
         >
+          <KTIcon iconName='file-down' className='fs-2' />
           Descargar PDF
         </button>
-        <button className='btn btn-primary' disabled={eliminando} onClick={cerrar}>
+        <button className='btn btn-light' disabled={subiendo} onClick={cerrar}>
           Cerrar
         </button>
       </Modal.Footer>
