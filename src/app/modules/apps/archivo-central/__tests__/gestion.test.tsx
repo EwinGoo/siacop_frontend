@@ -4,6 +4,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
   getConfig as getReactConfig,
 } from '@testing-library/react'
 // eslint-disable-next-line testing-library/no-dom-import -- user-event usa otra instancia DOM; se sincronizan sus wrappers de React.
@@ -17,10 +18,11 @@ import {DocumentoRegistro, esquemaDocumento} from '../components/DocumentoRegist
 import {ExpedienteRegistro} from '../components/ExpedienteRegistro'
 import {MenuComponent} from '../../../../../_metronic/assets/ts/components/MenuComponent'
 import {DocumentoLista} from '../components/DocumentoLista'
-import {DocumentoVisor} from '../components/DocumentoVisor'
+import {DocumentoReemplazo} from '../components/DocumentoReemplazo'
 import {ExpedienteDetalle} from '../components/ExpedienteDetalle'
 import {
   buscarPersonasPorCi,
+  editarDocumento,
   eliminarDocumento,
   getPdfDocumento,
   getAdministrativo,
@@ -46,6 +48,7 @@ jest.mock('../core/requests', () => ({
   buscarPersonasPorCi: jest.fn(),
   reemplazarDocumento: jest.fn(),
   registrarDocumento: jest.fn(),
+  editarDocumento: jest.fn(),
   eliminarDocumento: jest.fn(),
   getPdfDocumento: jest.fn(),
   getAdministrativo: jest.fn(),
@@ -110,11 +113,16 @@ async function abrirAcciones() {
   return disparador
 }
 
+const estiloMenu = document.createElement('style')
 beforeAll(() => {
+  // Jest no carga el CSS de Metronic. El z-index permite a KTMenu distinguir un dropdown.
+  estiloMenu.textContent = '.menu-sub-dropdown { z-index: 105; }'
+  document.head.appendChild(estiloMenu)
   MenuComponent.initGlobalHandlers()
   const {asyncWrapper, eventWrapper} = getReactConfig()
   configureDom({asyncWrapper, eventWrapper})
 })
+afterAll(() => estiloMenu.remove())
 beforeEach(() => jest.clearAllMocks())
 
 test('valida PDF, tamaño, fechas y longitud sin rechazar campos opcionales vacíos', async () => {
@@ -218,19 +226,130 @@ test('registra por ID, excluye históricos, permite reemplazar PDF y actualiza d
 
 test.each(['auditoria', 'gestion'] as const)(
   'oculta mutaciones documentales si no están habilitadas (%s)',
-  (modo) => {
-    render(
-      <DocumentoVisor
-        documento={documento}
+  async (modo) => {
+    ;(getDocumentos as jest.Mock).mockResolvedValue({
+      data: [{...documento, archivo: {estado: 'sin_archivo'}}],
+      pagination: {total: 1},
+    })
+    montar(
+      <DocumentoLista
+        personaId={123}
         modo={modo}
-        cerrar={jest.fn()}
-        escriturasHabilitadas={modo === 'auditoria'}
+        catalogos={{
+          ...catalogos,
+          acceso: {...catalogos.acceso, escrituras_habilitadas: modo === 'auditoria'},
+        }}
       />
     )
-    expect(screen.queryByRole('button', {name: 'Eliminar documento'})).not.toBeInTheDocument()
-    expect(screen.queryByRole('button', {name: 'Reemplazar PDF'})).not.toBeInTheDocument()
+    await abrirAcciones()
+    expect(screen.getByRole('button', {name: 'Ver detalle'})).toBeEnabled()
+    for (const name of [
+      'Editar documento',
+      'Adjuntar PDF',
+      'Reemplazar PDF',
+      'Eliminar documento',
+    ]) {
+      expect(screen.queryByRole('button', {name})).not.toBeInTheDocument()
+    }
   }
 )
+
+test('edita desde el menú, precarga metadatos y refresca el detalle sin pedir PDF', async () => {
+  const anterior = {
+    ...documento,
+    descripcion: 'Descripción anterior',
+    fecha_inicio: '2024-01-01',
+    fecha_fin: '2024-01-02',
+  }
+  const pagina = (doc: Documento) => ({data: [doc], pagination: {total: 1}})
+  ;(getDocumentos as jest.Mock)
+    .mockResolvedValueOnce(pagina(anterior))
+    .mockResolvedValue(pagina({...anterior, descripcion: null, fecha_fin: null}))
+  ;(editarDocumento as jest.Mock).mockResolvedValue({id: 100, persona_id: 123})
+  const {invalidate} = montar(
+    <DocumentoLista personaId={123} modo='gestion' catalogos={catalogos} />
+  )
+  await abrirAcciones()
+  const acciones = screen.getAllByRole('button', {
+    name: /^(Ver detalle|Editar documento|Reemplazar PDF|Eliminar documento)$/,
+  })
+  expect(acciones.map((boton) => boton.textContent)).toEqual([
+    'Ver detalle',
+    'Editar documento',
+    'Reemplazar PDF',
+    'Eliminar documento',
+  ])
+  await userEvent.click(screen.getByRole('button', {name: 'Editar documento'}))
+  const modal = await screen.findByRole('dialog', {name: 'Editar documento'})
+  expect(within(modal).getByText('Académica')).toBeInTheDocument()
+  expect(within(modal).getByText('Título')).toBeInTheDocument()
+  expect(screen.getByLabelText('Tipo de documento')).toHaveValue('ORIGINAL')
+  expect(screen.getByLabelText('Descripción')).toHaveValue('Descripción anterior')
+  expect(screen.getByLabelText('Fecha de inicio')).toHaveValue('2024-01-01')
+  expect(screen.getByLabelText('Fecha de fin')).toHaveValue('2024-01-02')
+  expect(screen.queryByLabelText('Archivo PDF')).not.toBeInTheDocument()
+  await userEvent.clear(screen.getByLabelText('Descripción'))
+  fireEvent.change(screen.getByLabelText('Fecha de fin'), {target: {value: ''}})
+  await userEvent.click(screen.getByRole('button', {name: 'Guardar cambios'}))
+  await waitFor(() =>
+    expect(editarDocumento).toHaveBeenCalledWith(100, {
+      categoria_id: 1,
+      documento_id: 2,
+      tipo: 'ORIGINAL',
+      descripcion: null,
+      fecha_inicio: '2024-01-01',
+      fecha_fin: null,
+    })
+  )
+  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+  expect(editarDocumento).toHaveBeenCalledTimes(1)
+  expect(invalidate).toHaveBeenCalledWith(
+    ['archivo-central', 'documentos', 123],
+    {},
+    {cancelRefetch: true}
+  )
+  expect(toast.success).toHaveBeenCalledWith('Documento actualizado correctamente.')
+  await abrirAcciones()
+  await userEvent.click(screen.getByRole('button', {name: 'Ver detalle'}))
+  expect(await screen.findByText('Sin descripción')).toBeInTheDocument()
+})
+
+test('muestra la selección histórica y permite cambiarla por un catálogo habilitado', async () => {
+  const historico = {
+    ...documento,
+    categoria_id: 9,
+    categoria: 'Histórica',
+    documento_id: 90,
+    nombre: 'Documento anterior',
+  }
+  const registrado = jest.fn()
+  ;(editarDocumento as jest.Mock).mockResolvedValue({id: 100, persona_id: 123})
+  montar(
+    <DocumentoRegistro
+      personaId={123}
+      documento={historico}
+      catalogos={catalogos}
+      cerrar={jest.fn()}
+      registrado={registrado}
+    />
+  )
+  expect(screen.getByText('Histórica (no habilitada)')).toBeInTheDocument()
+  expect(screen.getByText('Documento anterior (no habilitado)')).toBeInTheDocument()
+  await userEvent.click(screen.getByRole('button', {name: 'Guardar cambios'}))
+  expect(await screen.findByText('Selecciona una categoría habilitada.')).toBeInTheDocument()
+  expect(editarDocumento).not.toHaveBeenCalled()
+  await userEvent.click(screen.getByLabelText('Categoría documental'))
+  await userEvent.click(screen.getByRole('option', {name: 'Académica'}))
+  expect(screen.getByText('Selecciona un documento')).toBeInTheDocument()
+  await userEvent.click(screen.getByLabelText('Documento o subtipo'))
+  await userEvent.click(screen.getByRole('option', {name: 'Título'}))
+  await userEvent.click(screen.getByRole('button', {name: 'Guardar cambios'}))
+  await waitFor(() => expect(registrado).toHaveBeenCalledTimes(1))
+  expect(editarDocumento).toHaveBeenCalledWith(
+    100,
+    expect.objectContaining({categoria_id: 1, documento_id: 2})
+  )
+})
 
 test.each(['disponible', 'sin_archivo', 'no_verificado'] as const)(
   'elimina desde la fila con motivo válido sin depender del PDF (%s)',
@@ -288,74 +407,72 @@ test('cancelar la confirmación de la fila no elimina el documento', async () =>
   expect(eliminarDocumento).not.toHaveBeenCalled()
 })
 
-test('reemplazo valida PDF, bloquea envíos pendientes y descarta la vista previa anterior', async () => {
-  const crearUrl = jest.fn().mockReturnValueOnce('blob:anterior').mockReturnValueOnce('blob:nuevo')
-  const revocarUrl = jest.fn()
-  Object.assign(URL, {createObjectURL: crearUrl, revokeObjectURL: revocarUrl})
-  ;(getPdfDocumento as jest.Mock).mockResolvedValue(new Blob(['PDF'], {type: 'application/pdf'}))
-  let resolver: () => void = () => undefined
-  ;(reemplazarDocumento as jest.Mock).mockImplementation((_id, _archivo, progreso) => {
-    progreso(50)
-    return new Promise<void>((resolve) => {
-      resolver = resolve
+test.each(['disponible', 'sin_archivo'] as const)(
+  'sube PDF desde el menú, valida el archivo y evita el doble envío (%s)',
+  async (estado) => {
+    const adjuntar = estado === 'sin_archivo'
+    const accion = adjuntar ? 'Adjuntar PDF' : 'Reemplazar PDF'
+    const nombreConfirmacion = adjuntar ? accion : 'Confirmar reemplazo'
+    ;(getDocumentos as jest.Mock)
+      .mockResolvedValueOnce({data: [{...documento, archivo: {estado}}], pagination: {total: 1}})
+      .mockResolvedValue({data: [documento], pagination: {total: 1}})
+    let resolver: () => void = () => undefined
+    ;(reemplazarDocumento as jest.Mock).mockImplementation((_id, _archivo, progreso) => {
+      progreso(50)
+      return new Promise<void>((resolve) => {
+        resolver = resolve
+      })
     })
-  })
-  const reemplazado = jest.fn()
-  render(
-    <DocumentoVisor
-      documento={documento}
-      modo='gestion'
-      cerrar={jest.fn()}
-      escriturasHabilitadas
-      reemplazado={reemplazado}
-    />
-  )
-  fireEvent.click(screen.getByRole('button', {name: 'Visualizar PDF'}))
-  expect(await screen.findByTitle('Vista previa del documento PDF')).toHaveAttribute(
-    'src',
-    'blob:anterior'
-  )
-  fireEvent.click(screen.getByRole('button', {name: 'Reemplazar PDF'}))
-  const confirmar = screen.getByRole('button', {name: 'Confirmar reemplazo'})
-  const input = screen.getByLabelText('Archivo PDF')
-  const grande = archivo()
-  Object.defineProperty(grande, 'size', {value: 20 * 1024 * 1024 + 1})
-  for (const invalido of [new File(['texto'], 'falso.pdf', {type: 'text/plain'}), grande]) {
-    fireEvent.change(input, {target: {files: [invalido]}})
+    const {invalidate} = montar(
+      <DocumentoLista personaId={123} catalogos={catalogos} modo='gestion' />
+    )
+    const disparador = await abrirAcciones()
+    fireEvent.click(screen.getByRole('button', {name: accion}))
+    const dialogo = await screen.findByRole('dialog', {name: accion})
+    const confirmar = within(dialogo).getByRole('button', {name: nombreConfirmacion})
+    const input = within(dialogo).getByLabelText('Archivo PDF')
+    const grande = archivo()
+    Object.defineProperty(grande, 'size', {value: 20 * 1024 * 1024 + 1})
+    for (const invalido of [new File(['texto'], 'falso.pdf', {type: 'text/plain'}), grande]) {
+      fireEvent.change(input, {target: {files: [invalido]}})
+      fireEvent.click(confirmar)
+      expect(within(dialogo).getByRole('alert')).toHaveTextContent('20 MiB')
+    }
+    expect(reemplazarDocumento).not.toHaveBeenCalled()
+    const pdf = archivo()
+    fireEvent.change(input, {target: {files: [pdf]}})
     fireEvent.click(confirmar)
-    expect(screen.getByRole('alert')).toHaveTextContent('20 MiB')
+    fireEvent.click(confirmar)
+    expect(confirmar).toBeDisabled()
+    expect(screen.getByText('Subiendo PDF: 50%')).toBeInTheDocument()
+    expect(reemplazarDocumento).toHaveBeenCalledTimes(1)
+    expect(reemplazarDocumento).toHaveBeenCalledWith(100, pdf, expect.any(Function))
+    await act(async () => resolver())
+    await waitFor(() => expect(dialogo).not.toBeInTheDocument())
+    expect(disparador).toHaveFocus()
+    expect(invalidate).toHaveBeenCalledWith(
+      ['archivo-central', 'documentos', 123],
+      {},
+      {
+        cancelRefetch: true,
+      }
+    )
+    expect(screen.getByRole('link', {name: 'Visualizar Título en una nueva pestaña'})).toBeVisible()
+    expect(toast.success).toHaveBeenCalledWith(
+      adjuntar ? 'PDF adjuntado correctamente.' : 'PDF reemplazado correctamente.'
+    )
   }
-  expect(reemplazarDocumento).not.toHaveBeenCalled()
-  const pdf = archivo()
-  fireEvent.change(input, {target: {files: [pdf]}})
-  fireEvent.click(confirmar)
-  fireEvent.click(confirmar)
-  expect(confirmar).toBeDisabled()
-  expect(screen.getByText('Subiendo PDF: 50%')).toBeInTheDocument()
-  expect(reemplazarDocumento).toHaveBeenCalledTimes(1)
-  await act(async () => resolver())
-  expect(reemplazado).toHaveBeenCalledTimes(1)
-  expect(revocarUrl).toHaveBeenCalledWith('blob:anterior')
-  expect(screen.queryByTitle('Vista previa del documento PDF')).not.toBeInTheDocument()
-  fireEvent.click(screen.getByRole('button', {name: 'Visualizar PDF'}))
-  expect(await screen.findByTitle('Vista previa del documento PDF')).toHaveAttribute(
-    'src',
-    'blob:nuevo'
-  )
-})
+)
 
 test('reemplazo informa el error del servidor y permite corregir o cancelar', async () => {
   ;(reemplazarDocumento as jest.Mock).mockRejectedValue(
     new Error('El PDF cambió durante la operación.')
   )
-  render(
-    <DocumentoVisor documento={documento} modo='gestion' cerrar={jest.fn()} escriturasHabilitadas />
-  )
-  fireEvent.click(screen.getByRole('button', {name: 'Reemplazar PDF'}))
+  render(<DocumentoReemplazo documento={documento} cerrar={jest.fn()} reemplazado={jest.fn()} />)
   fireEvent.change(screen.getByLabelText('Archivo PDF'), {target: {files: [archivo()]}})
   fireEvent.click(screen.getByRole('button', {name: 'Confirmar reemplazo'}))
   expect(await screen.findByRole('alert')).toHaveTextContent('El PDF cambió')
-  expect(screen.getByRole('button', {name: 'Cancelar reemplazo'})).toBeEnabled()
+  expect(screen.getByRole('button', {name: 'Cancelar'})).toBeEnabled()
 })
 
 test.each([true, false])(

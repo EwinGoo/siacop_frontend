@@ -8,6 +8,7 @@ import {
   getPdfDocumento,
   registrarExpediente,
   registrarDocumento,
+  editarDocumento,
   eliminarDocumento,
   reemplazarDocumento,
   buscarPersonasPorCi,
@@ -142,6 +143,15 @@ test('gestión usa token CSRF en cuerpo sin cambiar cabeceras CORS ni duplicar s
     expect.objectContaining({
       method: 'DELETE',
       data: {motivo: 'Motivo válido', csrf_test_name: 'token-ficticio'},
+    })
+  )
+  await editarDocumento(100, {documento_id: 25, descripcion: null, fecha_fin: null})
+  expect(request).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      url: expect.stringContaining('/documentos/100'),
+      method: 'PATCH',
+      data: {documento_id: 25, descripcion: null, fecha_fin: null, csrf_test_name: 'token-ficticio'},
+      withCredentials: true,
     })
   )
 })

@@ -40,10 +40,20 @@ export interface Documento {
   fecha_fin: string | null
   descripcion: string | null
   fecha_registro: string | null
+  catalogo_inactivo?: boolean
   archivo: {
     estado: 'sin_archivo' | 'historico_pendiente' | 'disponible' | 'no_disponible' | 'no_verificado'
   }
 }
+export interface CambiosDocumento {
+  categoria_id?: number
+  documento_id?: number
+  tipo?: string
+  descripcion?: string | null
+  fecha_inicio?: string | null
+  fecha_fin?: string | null
+}
+
 export interface Categoria {
   id: number
   nombre: string | null

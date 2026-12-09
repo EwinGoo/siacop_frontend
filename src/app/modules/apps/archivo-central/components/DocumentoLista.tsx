@@ -12,6 +12,7 @@ import {eliminarDocumento} from '../core/requests'
 import {Cargando, ErrorConsulta, SinResultados} from './EstadoConsulta'
 import {Paginacion} from './Paginacion'
 import {DocumentoVisor} from './DocumentoVisor'
+import {DocumentoReemplazo} from './DocumentoReemplazo'
 import {DocumentoAcciones} from './DocumentoAcciones'
 import {DocumentoRegistro} from './DocumentoRegistro'
 import {useQueryClient} from 'react-query'
@@ -42,10 +43,10 @@ export const DocumentoLista = ({
   modo: ModoArchivo
 }) => {
   const client = useQueryClient()
-  const [registro, setRegistro] = useState(false)
+  const [formulario, setFormulario] = useState<'registro' | Documento | null>(null)
   const [eliminando, setEliminando] = useState(false)
   const bloqueoEliminacion = useRef(false)
-  const puedeEliminar =
+  const puedeGestionar =
     modo === 'gestion' &&
     catalogos.acceso.puede_gestionar &&
     catalogos.acceso.escrituras_habilitadas
@@ -58,6 +59,7 @@ export const DocumentoLista = ({
   })
   const [search, setSearch] = useState('')
   const [seleccion, setSeleccion] = useState<Documento | null>(null)
+  const [documentoReemplazo, setDocumentoReemplazo] = useState<Documento | null>(null)
   const consulta = useDocumentos(personaId, filtros)
   const categorias = useMemo(
     () => [
@@ -100,8 +102,24 @@ export const DocumentoLista = ({
       page: 1,
     }))
   }
+  const refrescarPagina = async (clave: (string | number)[]) => {
+    await client.invalidateQueries(clave, {}, {cancelRefetch: true})
+    const pagina = client.getQueryData<Pagina<Documento>>([
+      'archivo-central',
+      'documentos',
+      personaId,
+      filtros,
+    ])
+    if (pagina && pagina.data.length === 0) {
+      const ultimaPagina = Math.max(1, Math.ceil(pagina.pagination.total / filtros.limit))
+      setFiltros((actual) =>
+        actual === filtros && actual.page > ultimaPagina ? {...actual, page: ultimaPagina} : actual
+      )
+    }
+  }
+
   const eliminar = async (doc: Documento) => {
-    if (!puedeEliminar || bloqueoEliminacion.current) return
+    if (!puedeGestionar || bloqueoEliminacion.current) return
     bloqueoEliminacion.current = true
     setEliminando(true)
     let enviando = false
@@ -150,21 +168,7 @@ export const DocumentoLista = ({
       if (!resultado.isConfirmed) return
 
       toast.success('Documento eliminado correctamente.')
-      await client.invalidateQueries(['archivo-central'], {}, {cancelRefetch: true})
-      const pagina = client.getQueryData<Pagina<Documento>>([
-        'archivo-central',
-        'documentos',
-        personaId,
-        filtros,
-      ])
-      if (pagina && pagina.data.length === 0) {
-        const ultimaPagina = Math.max(1, Math.ceil(pagina.pagination.total / filtros.limit))
-        setFiltros((actual) =>
-          actual === filtros && actual.page > ultimaPagina
-            ? {...actual, page: ultimaPagina}
-            : actual
-        )
-      }
+      await refrescarPagina(['archivo-central'])
     } finally {
       bloqueoEliminacion.current = false
       setEliminando(false)
@@ -218,7 +222,7 @@ export const DocumentoLista = ({
               <button
                 className='btn btn-primary'
                 disabled={!catalogos.acceso.escrituras_habilitadas}
-                onClick={() => setRegistro(true)}
+                onClick={() => setFormulario('registro')}
               >
                 <KTIcon iconName='plus' className='fs-2' />
                 Registrar documento
@@ -227,15 +231,26 @@ export const DocumentoLista = ({
           </div>
         </div>
         <KTCardBody className='pt-3'>
-          {registro && (
+          {formulario && (
             <DocumentoRegistro
               personaId={personaId}
+              documento={formulario === 'registro' ? undefined : formulario}
               catalogos={catalogos}
-              cerrar={() => setRegistro(false)}
-              registrado={() => {
-                setRegistro(false)
-                toast.success('Documento registrado correctamente.')
-                setFiltros((actual) => ({...actual, page: 1}))
+              cerrar={() => setFormulario(null)}
+              registrado={async () => {
+                if (formulario === 'registro') {
+                  toast.success('Documento registrado correctamente.')
+                  setFiltros((actual) => ({...actual, page: 1}))
+                } else {
+                  await refrescarPagina(['archivo-central', 'documentos', personaId])
+                  if (formulario.catalogo_inactivo) {
+                    void client.invalidateQueries(['archivo-central', 'expediente', personaId])
+                    void client.invalidateQueries(['archivo-central', 'persona', personaId])
+                    void client.invalidateQueries(['archivo-central', 'administrativos'])
+                  }
+                  toast.success('Documento actualizado correctamente.')
+                }
+                setFormulario(null)
               }}
             />
           )}
@@ -380,7 +395,20 @@ export const DocumentoLista = ({
                                 <DocumentoAcciones
                                   nombre={doc.nombre ?? `Documento ${doc.id}`}
                                   verDetalle={() => setSeleccion(doc)}
-                                  eliminar={puedeEliminar ? () => void eliminar(doc) : undefined}
+                                  editar={puedeGestionar ? () => setFormulario(doc) : undefined}
+                                  reemplazar={
+                                    puedeGestionar && !doc.catalogo_inactivo
+                                      ? {
+                                          abrir: () => setDocumentoReemplazo(doc),
+                                          adjuntar: doc.archivo.estado === 'sin_archivo',
+                                        }
+                                      : undefined
+                                  }
+                                  eliminar={
+                                    puedeGestionar && !doc.catalogo_inactivo
+                                      ? () => void eliminar(doc)
+                                      : undefined
+                                  }
                                   eliminando={eliminando}
                                 />
                               </div>
@@ -391,6 +419,11 @@ export const DocumentoLista = ({
                                   <b>{doc.categoria ?? 'Sin categoría'}</b> {'->'}{' '}
                                   {doc.nombre ?? 'Documento sin nombre'}
                                 </span>
+                                {doc.catalogo_inactivo && (
+                                  <span className='badge badge-light-warning align-self-start mt-1'>
+                                    Catálogo inactivo
+                                  </span>
+                                )}
                                 {doc.archivo.estado === 'no_verificado' && (
                                   <span className='badge badge-light-warning align-self-start mt-1 text-wrap'>
                                     Disponibilidad del PDF no verificada
@@ -439,15 +472,22 @@ export const DocumentoLista = ({
           )}
         </KTCardBody>
       </KTCard>
-      <DocumentoVisor
-        documento={seleccion}
-        cerrar={() => setSeleccion(null)}
-        modo={modo}
-        escriturasHabilitadas={catalogos.acceso.escrituras_habilitadas}
-        reemplazado={() => {
-          void client.invalidateQueries(['archivo-central', 'documentos', personaId])
-        }}
-      />
+      <DocumentoVisor documento={seleccion} cerrar={() => setSeleccion(null)} />
+      {puedeGestionar && documentoReemplazo && (
+        <DocumentoReemplazo
+          documento={documentoReemplazo}
+          cerrar={() => setDocumentoReemplazo(null)}
+          reemplazado={() =>
+            client.invalidateQueries(
+              ['archivo-central', 'documentos', personaId],
+              {},
+              {
+                cancelRefetch: true,
+              }
+            )
+          }
+        />
+      )}
     </>
   )
 }

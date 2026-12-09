@@ -7,6 +7,7 @@ import {
   BusquedaAdministrativos,
   BusquedaDocumentos,
   Catalogos,
+  CambiosDocumento,
   Documento,
   Expediente,
   Pagina,
@@ -110,7 +111,7 @@ export async function getPdfDocumento(
 async function gestionar<T>(
   path: string,
   datos: Record<string, unknown> | FormData,
-  eliminar = false,
+  metodo: 'POST' | 'PATCH' | 'DELETE' = 'POST',
   progreso?: (valor: number) => void
 ): Promise<T> {
   const token = await consultar<{name: string; hash: string}>('/csrf')
@@ -120,7 +121,7 @@ async function gestionar<T>(
   try {
     const response = await axiosClient.request<ApiResponse<T>>({
       url: `${API_ROUTES.ARCHIVO_CENTRAL}${path}`,
-      method: eliminar ? 'DELETE' : 'POST',
+      method: metodo,
       data: body,
       withCredentials: true,
       timeout: 120000,
@@ -159,11 +160,14 @@ export const registrarDocumento = (
   gestionar<{id: number; persona_id: number}>(
     `/expedientes/${personaId}/documentos`,
     datos,
-    false,
+    'POST',
     progreso
   )
+export const editarDocumento = (id: number, datos: CambiosDocumento) =>
+  gestionar<{id: number; persona_id: number}>(`/documentos/${id}`, {...datos}, 'PATCH')
+
 export const eliminarDocumento = (id: number, motivo: string) =>
-  gestionar<{id: number; persona_id: number}>(`/documentos/${id}`, {motivo}, true)
+  gestionar<{id: number; persona_id: number}>(`/documentos/${id}`, {motivo}, 'DELETE')
 
 export const reemplazarDocumento = (
   id: number,
@@ -175,7 +179,7 @@ export const reemplazarDocumento = (
   return gestionar<{id: number; persona_id: number}>(
     `/documentos/${id}/reemplazar`,
     datos,
-    false,
+    'POST',
     progreso
   )
 }

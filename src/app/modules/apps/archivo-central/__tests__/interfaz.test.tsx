@@ -111,7 +111,14 @@ jest.mock('axios', () => ({
   },
 }))
 
-beforeAll(() => MenuComponent.initGlobalHandlers())
+const estiloMenu = document.createElement('style')
+beforeAll(() => {
+  // Jest no carga el CSS de Metronic. El z-index permite a KTMenu distinguir un dropdown.
+  estiloMenu.textContent = '.menu-sub-dropdown { z-index: 105; }'
+  document.head.appendChild(estiloMenu)
+  MenuComponent.initGlobalHandlers()
+})
+afterAll(() => estiloMenu.remove())
 
 async function abrirAcciones() {
   const disparador = screen.getByRole('button', {name: 'Acciones de Documento ficticio'})
@@ -443,7 +450,7 @@ test('Entrar al expediente conserva identidad y no restaura botones retirados', 
 })
 
 test.each(['administrador', 'operador_archivo'])(
-  'el menú permite eliminar para %s y el visor mantiene el reemplazo',
+  'el menú permite mutaciones para %s y el visor es de consulta',
   async (grupo) => {
     mockUser.groups = [grupo]
     mockCatalogos = {
@@ -453,13 +460,17 @@ test.each(['administrador', 'operador_archivo'])(
     abrir('gestion', '/apps/archivo-central/900002')
     const disparador = await abrirAcciones()
     expect(screen.getByRole('button', {name: 'Eliminar documento'})).toBeEnabled()
+    expect(screen.getByRole('button', {name: 'Reemplazar PDF'})).toBeEnabled()
+    expect(screen.getByRole('separator')).toBeVisible()
     fireEvent.click(screen.getByRole('button', {name: 'Ver detalle'}))
     await waitFor(() => expect(disparador).toHaveAttribute('aria-expanded', 'false'))
     const dialogo = await screen.findByRole('dialog')
     expect(
       within(dialogo).queryByRole('button', {name: 'Eliminar documento'})
     ).not.toBeInTheDocument()
-    expect(within(dialogo).getByRole('button', {name: 'Reemplazar PDF'})).toBeEnabled()
+    expect(within(dialogo).queryByRole('button', {name: 'Reemplazar PDF'})).not.toBeInTheDocument()
+    expect(within(dialogo).getByRole('button', {name: 'Visualizar PDF'})).toBeInTheDocument()
+    expect(within(dialogo).getByRole('button', {name: 'Descargar PDF'})).toBeInTheDocument()
   }
 )
 

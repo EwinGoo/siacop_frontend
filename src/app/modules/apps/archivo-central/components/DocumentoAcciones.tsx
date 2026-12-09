@@ -9,11 +9,15 @@ import {KTIcon} from '../../../../../_metronic/helpers/components/KTIcon'
 export const DocumentoAcciones = ({
   nombre,
   verDetalle,
+  editar,
+  reemplazar,
   eliminar,
   eliminando,
 }: {
   nombre: string
   verDetalle: () => void
+  editar?: () => void
+  reemplazar?: {abrir: () => void; adjuntar: boolean}
   eliminar?: () => void
   eliminando: boolean
 }) => {
@@ -36,6 +40,11 @@ export const DocumentoAcciones = ({
     }
     const observador = new MutationObserver(sincronizar)
     observador.observe(disparador, {attributes: true, attributeFilter: ['class']})
+    // Popper puede asignar la posición después de que KTMenu abra el panel.
+    observador.observe(contenido, {
+      attributes: true,
+      attributeFilter: ['class', 'data-popper-placement'],
+    })
     sincronizar()
 
     return () => {
@@ -104,21 +113,54 @@ export const DocumentoAcciones = ({
             Ver detalle
           </button>
         </div>
-        {eliminar && (
+        {editar && (
           <div className='menu-item px-3'>
             <button
               type='button'
-              className='menu-link btn btn-sm w-100 px-3 text-start text-danger'
-              disabled={eliminando}
+              className='menu-link btn btn-sm w-100 px-3 text-start'
               onClick={() => {
                 cerrar(true)
-                eliminar()
+                editar()
               }}
             >
-              <KTIcon iconName='trash' className='fs-5 me-2 text-danger' />
-              Eliminar documento
+              <KTIcon iconName='pencil' className='fs-5 me-2' />
+              Editar documento
             </button>
           </div>
+        )}
+        {reemplazar && (
+          <div className='menu-item px-3'>
+            <button
+              type='button'
+              className='menu-link btn btn-sm w-100 px-3 text-start'
+              onClick={() => {
+                cerrar(true)
+                reemplazar.abrir()
+              }}
+            >
+              <KTIcon iconName='file-up' className='fs-5 me-2' />
+              {reemplazar.adjuntar ? 'Adjuntar PDF' : 'Reemplazar PDF'}
+            </button>
+          </div>
+        )}
+        {eliminar && (
+          <>
+            <div className='separator my-2' role='separator' />
+            <div className='menu-item px-3'>
+              <button
+                type='button'
+                className='menu-link btn btn-sm w-100 px-3 text-start text-danger'
+                disabled={eliminando}
+                onClick={() => {
+                  cerrar(true)
+                  eliminar()
+                }}
+              >
+                <KTIcon iconName='trash' className='fs-5 me-2 text-danger' />
+                Eliminar documento
+              </button>
+            </div>
+          </>
         )}
       </div>
     </div>
